@@ -1,11 +1,13 @@
 import { describe as group, expect, test } from "bun:test";
 import type { ExtractedReservation } from "../src/extract.ts";
 import { normalize, reservationKey } from "../src/reservation.ts";
-import { toInstant, wallClock } from "../src/time.ts";
+import { isZone, toInstant, wallClock } from "../src/time.ts";
 
 const flight = (overrides: Partial<ExtractedReservation> = {}): ExtractedReservation => ({
-  kind: "flight", status: "confirmed", provider: "Delta Air Lines", confirmation: "HQD6JV", number: "DL2513",
-  origin: "LGA", destination: "ORD", location: "", start: "2026-11-12T18:55", start_timezone: "America/New_York",
+  kind: "flight", status: "confirmed", belongs_to_owner: "yes", ownership_reason: "passenger matches owner",
+  travelers: ["Samuel Wheeler"], provider: "Delta Air Lines", confirmation: "HQD6JV", alternate_confirmations: [],
+  number: "DL2513", origin: "LGA", destination: "ORD", location: "",
+  start: "2026-11-12T18:55", start_timezone: "America/New_York",
   end: "2026-11-12T20:45", end_timezone: "America/Chicago", ...overrides,
 });
 
@@ -17,71 +19,71 @@ group("time", () => {
     expect(toInstant("2026-12-18T06:00", "Asia/Singapore").toISOString()).toBe("2026-12-17T22:00:00.000Z");
   });
 
-  test("wallClock is the inverse of toInstant", () => {
+  test("wallClock is the inverse of toInstant and isZone rejects abbreviations", () => {
     const instant = toInstant("2027-01-07T12:10", "Asia/Singapore");
     expect(wallClock(instant, "Asia/Singapore")).toEqual({ date: "2027-01-07", time: "12:10" });
     expect(wallClock(instant, "America/New_York")).toEqual({ date: "2027-01-06", time: "23:10" });
+    expect(isZone("America/New_York")).toBe(true);
+    expect(isZone("EST")).toBe(false);
+    expect(isZone("UTC")).toBe(false);
   });
 });
 
 group("normalize", () => {
-  test("cross-zone flight sits in departure zone with true duration and local arrival in title", () => {
+  test("cross-zone flight uses native start and end zones with a clean route title", () => {
     const result = normalize(flight());
     if (typeof result === "string") throw new Error(result);
     expect(result.event).toMatchObject({
-      title: "DL2513 LGA → ORD (arr 8:45 PM local)", timeZone: "America/New_York",
-      startDate: "2026-11-12", startTime: "18:55", endDate: "2026-11-12", endTime: "21:45",
+      title: "LGA → ORD",
+      startDate: "2026-11-12", startTime: "18:55", timeZone: "America/New_York",
+      endDate: "2026-11-12", endTime: "20:45", endTimeZone: "America/Chicago",
     });
+    expect(result.event!.notes).toContain("Delta Air Lines DL2513");
     expect(result.event!.notes).toContain("Arrives Thu, Nov 12, 8:45 PM CST · ORD");
   });
 
-  test("overnight long-haul lands on the right day", () => {
-    const result = normalize(flight({
+  test("overnight long-haul and date-line return keep each end in its local zone", () => {
+    const out = normalize(flight({
       provider: "Singapore Airlines", number: "SQ23", origin: "JFK", destination: "SIN",
       start: "2026-12-16T22:05", end: "2026-12-18T06:00", end_timezone: "Asia/Singapore",
     }));
-    if (typeof result === "string") throw new Error(result);
-    expect(result.event).toMatchObject({
-      title: "SQ23 JFK → SIN (arr Fri Dec 18, 6:00 AM local)", timeZone: "America/New_York",
-      startDate: "2026-12-16", startTime: "22:05", endDate: "2026-12-17", endTime: "17:00",
+    if (typeof out === "string") throw new Error(out);
+    expect(out.event).toMatchObject({
+      title: "JFK → SIN",
+      startDate: "2026-12-16", startTime: "22:05", timeZone: "America/New_York",
+      endDate: "2026-12-18", endTime: "06:00", endTimeZone: "Asia/Singapore",
     });
-    expect(result.event!.notes).toContain("Arrives Fri, Dec 18, 6:00 AM GMT+8 · SIN");
-  });
 
-  test("eastbound return across the date line keeps the true duration", () => {
-    const result = normalize(flight({
+    const ret = normalize(flight({
       provider: "Singapore Airlines", number: "SQ24", origin: "SIN", destination: "JFK",
       start: "2027-01-07T12:10", start_timezone: "Asia/Singapore", end: "2027-01-07T17:25", end_timezone: "America/New_York",
     }));
-    if (typeof result === "string") throw new Error(result);
-    expect(result.event).toMatchObject({
-      title: "SQ24 SIN → JFK (arr 5:25 PM local)", timeZone: "Asia/Singapore",
-      startDate: "2027-01-07", startTime: "12:10", endDate: "2027-01-08", endTime: "06:25",
+    if (typeof ret === "string") throw new Error(ret);
+    expect(ret.event).toMatchObject({
+      title: "SIN → JFK",
+      startDate: "2027-01-07", startTime: "12:10", timeZone: "Asia/Singapore",
+      endDate: "2027-01-07", endTime: "17:25", endTimeZone: "America/New_York",
     });
   });
 
-  test("same-zone leg has no arrival suffix", () => {
-    const result = normalize(flight({ end_timezone: "America/New_York", end: "2026-11-12T20:00", destination: "BOS" }));
-    if (typeof result === "string") throw new Error(result);
-    expect(result.event!.title).toBe("DL2513 LGA → BOS");
+  test("skips reservations that do not belong to the owner", () => {
+    expect(normalize(flight({ belongs_to_owner: "no", ownership_reason: "Mom's ticket" }))).toContain("not owner");
+    expect(normalize(flight({ belongs_to_owner: "uncertain" }))).toContain("not owner");
   });
 
-  test("reminders without times are skipped, not errors", () => {
+  test("reminders without times and invalid ordering are skipped", () => {
     expect(normalize(flight({ start: "", end: "" }))).toBeString();
     expect(normalize(flight({ end: "" }))).toBe("transport leg without an arrival time");
-  });
-
-  test("arrival before departure is rejected", () => {
     expect(normalize(flight({ end: "2026-11-12T17:00" }))).toContain("not after departure");
   });
 
-  test("restaurant without end gets two hours", () => {
+  test("restaurant without end gets two hours and uses homeTimeZone fallback", () => {
     const result = normalize({
       ...flight(), kind: "restaurant", provider: "Bar Cima", confirmation: "", number: "", origin: "", destination: "",
-      location: "30 W 39th St", start: "2026-10-15T19:00", end: "", end_timezone: "",
-    });
+      location: "30 W 39th St", start: "2026-10-15T19:00", start_timezone: "", end: "", end_timezone: "",
+    }, "America/New_York");
     if (typeof result === "string") throw new Error(result);
-    expect(result.event).toMatchObject({ title: "Bar Cima", startTime: "19:00", endTime: "21:00" });
+    expect(result.event).toMatchObject({ title: "Bar Cima", startTime: "19:00", endTime: "21:00", timeZone: "America/New_York" });
   });
 
   test("lodging is all-day check-in to check-out", () => {
@@ -91,9 +93,6 @@ group("normalize", () => {
     });
     if (typeof result === "string") throw new Error(result);
     expect(result.event).toMatchObject({ allDay: true, startDate: "2026-12-18", endDate: "2026-12-21" });
-  });
-
-  test("stay without a check-out is skipped", () => {
     expect(normalize({ ...flight(), kind: "lodging", number: "", start: "2026-12-18", end: "" })).toBe("stay without a check-out date");
   });
 
@@ -104,11 +103,12 @@ group("normalize", () => {
 });
 
 group("reservationKey", () => {
-  test("is stable across formatting differences", () => {
+  test("is stable across formatting differences and preserves inner zeros on trains", () => {
     expect(reservationKey(flight({ number: "DL 2513", confirmation: "hqd6jv" }))).toBe(reservationKey(flight()));
     expect(reservationKey(flight({ number: "SQ023" }))).toBe(reservationKey(flight({ number: "SQ 23" })));
     expect(reservationKey(flight({ number: "B6415" }))).toEndWith("|B6415");
-    expect(reservationKey(flight({ number: "Amtrak 105" }))).toBe(reservationKey(flight({ number: "AMTRAK105" })));
+    expect(reservationKey(flight({ kind: "train", number: "Amtrak 105" }))).toBe(reservationKey(flight({ kind: "train", number: "0105" })));
+    expect(reservationKey(flight({ kind: "train", number: "2108" }))).toEndWith("|2108");
   });
 
   test("lodging keys on confirmation regardless of address wording", () => {

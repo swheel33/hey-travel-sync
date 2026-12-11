@@ -9,10 +9,10 @@ import { Sync, type Summary } from "./sync.ts";
 const usage = `Usage: hey-travel-sync <command>
 
   run                          Poll HEY and sync the calendar until stopped (the container default)
-  sync [--dry-run] [--all] [--since-days N] [--thread ID]
-                               One pass; --all reads every page, --thread forces one thread
+  sync [--dry-run] [--all] [--reprocess] [--since-days N] [--thread ID]
+                               One pass; --all reads every page, --reprocess re-checks tracked threads
   status                       Show failed threads and the events this app manages
-  doctor                       Check HEY and Claude access
+  doctor                       Check HEY, owner identity, and Claude access
   import-legacy PATH           Adopt events created by the old OpenCode release from its SQLite file`;
 
 const args = process.argv.slice(2);
@@ -48,8 +48,11 @@ switch (command) {
     const since = option("--since-days");
     const sync = new Sync(config, hey, new Extractor(config.model, config.effort), new Store(config.databasePath));
     report(await sync.run({
-      apply: !flag("--dry-run"), all: flag("--all") || topic !== undefined,
-      sinceDays: since ? Number(since) : undefined, topicId: topic ? Number(topic) : undefined,
+      apply: !flag("--dry-run"),
+      all: flag("--all") || topic !== undefined,
+      reprocess: flag("--reprocess"),
+      sinceDays: since ? Number(since) : undefined,
+      topicId: topic ? Number(topic) : undefined,
     }));
     break;
   }
@@ -63,6 +66,10 @@ switch (command) {
   }
   case "doctor": {
     console.log(`hey: ${await hey.version()}`);
+    const accounts = await hey.accounts();
+    const names = [...new Set([...config.ownerNames, ...accounts.names])];
+    const emails = [...new Set([...config.ownerEmails, ...accounts.emails])];
+    console.log(`owner: ${names.join(", ") || "unknown"} (${emails.join(", ") || "no email"})`);
     console.log(`label "${config.travelLabel}": ${(await hey.labelId(config.travelLabel)) ?? "missing (threads won't be labelled)"}`);
     const Anthropic = (await import("@anthropic-ai/sdk")).default;
     const model = await new Anthropic().models.retrieve(config.model);

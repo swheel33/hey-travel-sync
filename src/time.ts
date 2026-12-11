@@ -1,12 +1,14 @@
-// The model reports times exactly as printed (local wall clock) plus an IANA zone; all offset
+// The model reports times as printed (local wall clock) plus an IANA zone; all offset
 // arithmetic happens here so DST and cross-zone legs are computed, never guessed.
 
 const localPattern = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
+/** Require canonical Area/Location IANA names (rejecting fixed-offset abbreviations like EST or UTC). */
 export function isZone(zone: string): boolean {
+  if (!zone.includes("/")) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return zone.length > 0;
+    return true;
   } catch {
     return false;
   }
@@ -38,28 +40,29 @@ export function toInstant(local: string, zone: string): Date {
 /** Wall-clock date (YYYY-MM-DD) and time (HH:MM) of an instant in `zone`. */
 export function wallClock(instant: Date, zone: string): { date: string; time: string } {
   const parts = partsIn(instant, zone);
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+  const hour = String(Number(parts.hour) % 24).padStart(2, "0");
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${hour}:${parts.minute}` };
 }
 
-/** Human label such as "Thu Nov 12, 8:45 PM CST". */
+/** Human label such as "Thu, Nov 12, 8:45 PM CST". */
 export function describe(instant: Date, zone: string): string {
   return new Intl.DateTimeFormat("en-US", {
     timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
   }).format(instant).replace(" at ", ", ");
 }
 
-/** Local arrival label such as "8:45 PM local", or "Fri Dec 18, 6:00 AM local" when the day differs from `sameDayAs`. */
-export function arrivalLabel(instant: Date, zone: string, sameDayAs: string): string {
-  const time = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(instant);
-  if (wallClock(instant, zone).date === sameDayAs) return `${time} local`;
-  const day = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric" }).format(instant);
-  return `${day.replace(",", "")}, ${time} local`;
-}
-
 export function addDays(date: string, days: number): string {
   const value = new Date(`${date}T00:00:00Z`);
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
+}
+
+/** Parses an ISO timestamp (or SQLite UTC datetime) to epoch ms; returns 0 if unparseable. */
+export function parseTimestamp(value: string): number {
+  if (!value) return 0;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? `${value.replace(" ", "T")}Z` : value;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 function offsetMs(instant: number, zone: string): number {

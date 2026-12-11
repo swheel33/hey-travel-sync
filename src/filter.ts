@@ -6,7 +6,7 @@ const reservationArtifact = /\b(?:booking|booked|reservation|reserved|itinerary|
 const transactionSignal = /\b(?:confirm(?:ed|ation)?|receipt)\b/i;
 const strongReservationPhrase = /\b(?:booking confirmation|reservation confirmation|trip confirmation|flight confirmation|e[ -]?ticket receipt|boarding pass|upcoming stay|table reservation|journey ticket|you(?:'|’)re booked)\b/i;
 const disruptionSignal = /\b(?:cancel(?:led|ed|lation)?|schedule chang(?:e|ed)|gate chang(?:e|ed)|platform chang(?:e|ed)|delayed|rebook(?:ed|ing)?)\b/i;
-const marketingSignal = /\b(?:sale|offer|newsletter|inspiration|deal|save \d+%|\d+% off|off your next|bonus (?:miles|points)|earn \d+|limited time)\b/i;
+const marketingSignal = /\b(?:sale|offer|newsletter|inspiration|deal|save \d+%|\d+% off|off your next|bonus (?:miles|points)|earn \d+|limited time|upgrade your stay|bid for an upgrade|happy hour)\b/i;
 const knownProvider = /\b(?:delta|jetblue|united|southwest|american airlines|alaska airlines|air canada|british airways|lufthansa|klm|air france|emirates|qatar|singapore airlines|singaporeair|scoot|cathay|ana|jal|ryanair|easyjet|hilton|marriott|hyatt|ihg|shangri-la|airbnb|booking\.com|expedia|hotels\.com|agoda|opentable|resy|tock|sevenrooms|amtrak|trainline|flixbus|greyhound|megabus)\b/i;
 const months = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b/i;
 
